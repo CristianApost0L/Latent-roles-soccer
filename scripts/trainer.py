@@ -17,21 +17,46 @@ KEYS = ("players", "ball", "target_players", "target_detected")
 SCALE_M = CONF["PITCH_L"]
 
 
-def load_splits(data_dir, seed=42, sources=("skillcorner", "metrica", "dfl")):
-    """Split by match (80/10/10). Without "dfl", this is the split of the original notebooks."""
-    files = []
-    for source in sources:
-        files += sorted(glob.glob(os.path.join(data_dir, source, "*.pt")))
+def make_folds(groups, n_folds, seed):
+    """Deal the matches of every source over the folds, so each fold mixes sources."""
+    folds, k = [[] for _ in range(n_folds)], 0
+    for files in groups:
+        files = list(files)
+        random.Random(seed).shuffle(files)
+        for f in files:
+            folds[k % n_folds].append(f)
+            k += 1
+    return folds
+
+
+def load_splits(data_dir, seed=42, sources=("skillcorner", "metrica", "dfl"), fold=None, n_folds=5):
+    """Split by match.
+
+    fold=None: one 80/10/10 split; without "dfl" it is the split of the original notebooks.
+    fold=k: cross-validation. Fold k is the test set, fold k+1 selects the epoch, the rest trains.
+    """
+    by_source = [sorted(glob.glob(os.path.join(data_dir, s, "*.pt"))) for s in sources]
+    files = [f for group in by_source for f in group]
     if len(files) < 3:
         raise FileNotFoundError(f"Expected at least 3 matches in {data_dir}, found {len(files)}")
+    if fold is not None:
+        folds = make_folds(by_source, n_folds, seed)
+        test, val = folds[fold], folds[(fold + 1) % n_folds]
+        groups = {"train": [f for f in files if f not in test + val], "val": val, "test": test}
+        return _load_groups(groups)
     random.Random(seed).shuffle(files)
     n_train, n_val = int(len(files) * CONF["TRAIN_SIZE"]), int(len(files) * CONF["VALIDATION_SIZE"])
     groups = {"train": files[:n_train], "val": files[n_train:n_train + n_val], "test": files[n_train + n_val:]}
+    return _load_groups(groups)
+
+
+def _load_groups(groups):
     splits = {}
     for name, paths in groups.items():
         matches = [torch.load(p, map_location="cpu", weights_only=True) for p in paths]
         splits[name] = {k: torch.cat([m[k] for m in matches]) for k in KEYS}
         splits[name]["files"] = [os.path.basename(p) for p in paths]
+        splits[name]["sizes"] = [len(m["players"]) for m in matches]
         for k in ("players", "ball", "target_players"):
             if not torch.isfinite(splits[name][k]).all():
                 raise ValueError(f"{name}/{k} has missing values: rebuild the data with scripts/preprocess.py")
@@ -74,6 +99,16 @@ def evaluate(predict, split, device, batch_size=256):
     return ade / n, fde / n
 
 
+def evaluate_by_match(predict, split, device):
+    """{match: [windows, jADE, jFDE]}: matches, not overlapping windows, are the independent samples."""
+    out, start = {}, 0
+    for name, n in zip(split["files"], split["sizes"]):
+        part = {k: split[k][start:start + n] for k in KEYS}
+        out[name] = [n, *evaluate(predict, part, device)]
+        start += n
+    return out
+
+
 def kinematic_baselines():
     """Predictors without parameters. A trained model that cannot beat them learned nothing useful."""
     P, step = CONF["pred_len"], CONF["OUT_STEP"]
@@ -110,7 +145,7 @@ def slot_diagnostics(model, split, device, temperature, max_scenes=512):
         true_std += (y[:, -1] - x[:, -1]).std(1).norm(dim=-1).sum().item()
     usage = usage / n
     return {
-        "entropy": H / n / math.log(len(usage)),
+        "entropy": H / n / math.log(max(2, len(usage))),
         "slots_used": torch.exp(-(usage * (usage + 1e-9).log()).sum()).item(),
         "motion_spread": pred_std / true_std,
     }

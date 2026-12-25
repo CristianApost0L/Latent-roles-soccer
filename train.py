@@ -15,7 +15,7 @@ from models.RolFor_OrderNN import RolFor_OrderNN
 from models.RolFor_Physics_Formation import RolFor_Physics_Formation
 from models.RolFor_SlotAttention import RolFor_SlotAttention
 from models.SetAttentionBlock import TranSPORTmer
-from scripts.trainer import evaluate, evaluate_detected, kinematic_baselines, load_splits, slot_diagnostics, train_model
+from scripts.trainer import evaluate, evaluate_by_match, evaluate_detected, kinematic_baselines, load_splits, slot_diagnostics, train_model
 from src.constants import CONF
 from src.utils import set_seed
 
@@ -32,6 +32,7 @@ def main():
     ap.add_argument("--models", nargs="+", default=list(MODELS), choices=list(MODELS))
     ap.add_argument("--seeds", nargs="+", type=int, default=[CONF["SEED"]])
     ap.add_argument("--epochs", type=int, default=CONF["EPOCHS"])
+    ap.add_argument("--fold", type=int, choices=range(5), help="cross-validation fold used as test set")
     ap.add_argument("--slots", type=int, default=CONF["SLOT_NUM"])
     ap.add_argument("--aux-weight", type=float, default=CONF["ENTROPY_WEIGHT"])
     ap.add_argument("--max-batches", type=int, help="stop each epoch early (smoke tests)")
@@ -39,12 +40,13 @@ def main():
 
     os.makedirs(args.out, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    splits = load_splits(args.data, sources=args.sources)  # the split never changes with the training seed
+    splits = load_splits(args.data, sources=args.sources, fold=args.fold)  # the split never changes with the training seed
     for name, s in splits.items():
         print(f"{name}: {len(s['players'])} windows from {s['files']}")
     print("device:", device)
 
     def record(row):
+        row["fold"] = args.fold
         print(json.dumps(row), flush=True)
         with open(os.path.join(args.out, "results.jsonl"), "a") as f:
             f.write(json.dumps(row) + "\n")
@@ -54,6 +56,7 @@ def main():
         for part in ("val", "test"):
             row[f"{part}_jADE"], row[f"{part}_jFDE"] = evaluate(predict, splits[part], device)
         row["test_seen_ADE"], row["test_seen_FDE"] = evaluate_detected(predict, splits["test"], device)
+        row["test_by_match"] = evaluate_by_match(predict, splits["test"], device)
         record(row)
 
     for name in args.models:
@@ -74,6 +77,7 @@ def main():
             predict = lambda a, b: model(a, b, temperature=t)
             row["test_jADE"], row["test_jFDE"] = evaluate(predict, splits["test"], device)
             row["test_seen_ADE"], row["test_seen_FDE"] = evaluate_detected(predict, splits["test"], device)
+            row["test_by_match"] = evaluate_by_match(predict, splits["test"], device)
             if hasattr(model, "slot_attention"):
                 row.update(slot_diagnostics(model, splits["test"], device, t))
             row["minutes"] = round((time.time() - start) / 60, 1)

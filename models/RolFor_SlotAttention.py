@@ -211,6 +211,8 @@ class RolFor_SlotAttention(nn.Module):
         H(slot | player) rewards sharp assignments; log(S) - H(slot) penalises
         putting every player in the same slot. Both are scaled to [0, 1].
         """
+        if attn.shape[1] == 1:  # no-role ablation: nothing to assign
+            return attn.sum() * 0.0
         log_s = math.log(attn.shape[1])
         conditional = -(attn * (attn + 1e-9).log()).sum(dim=1).mean()
         usage = attn.mean(dim=(0, 2))

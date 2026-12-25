@@ -12,7 +12,7 @@ from models.RolFor_Physics_Formation import RolFor_Physics_Formation
 from models.RolFor_SlotAttention import RolFor_SlotAttention
 from scripts.augmentations import augment_batch
 from scripts.preprocess import build_windows, fill_short_gaps, load_dfl
-from scripts.trainer import evaluate
+from scripts.trainer import evaluate, make_folds
 from train import MODELS
 
 
@@ -155,3 +155,18 @@ def test_dfl_loader(tmp_path):
     assert np.allclose(np.diff(pos[:40, 0, 0]) * 10, 1.05, atol=1e-3)
     assert np.isnan(pos[:20, 1]).all() and np.isfinite(pos[20:40, 1]).all()
     assert np.isfinite(ball[:20]).all() and np.isnan(ball[20:40]).all()
+
+def test_folds_are_disjoint_complete_and_mix_sources():
+    groups = [[f"s{i}" for i in range(10)], ["m0", "m1"], [f"d{i}" for i in range(7)]]
+    folds = make_folds(groups, 5, seed=42)
+    assert sorted(sum(folds, [])) == sorted(sum(groups, []))
+    assert all(3 <= len(f) <= 4 for f in folds)
+    assert all(any(n[0] == "d" for n in f) and any(n[0] == "s" for n in f) for f in folds)
+
+
+def test_single_slot_ablation_trains():
+    x, ball, _ = linear_scene()
+    model = RolFor_SlotAttention(hidden_dim=32, num_slots=1)
+    loss = model(x, ball).square().mean() + model.get_aux_loss()
+    loss.backward()
+    assert torch.isfinite(loss)

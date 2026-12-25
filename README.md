@@ -22,6 +22,9 @@ Results are appended to `runs/results.jsonl`, together with kinematic baselines.
 
 `train.py` uses every source; `--sources skillcorner metrica` gives the split of the original notebooks.
 
+With 19 matches, compare models by cross-validation: `python train.py --fold K` for K = 0..4. Every match is tested once,
+and `test_by_match` in the results gives per-match errors. `--slots 1` is the slot model without roles.
+
 ## Notebooks
 
 `soccer-*.ipynb` and `notebook + models (slides)/` are the original project notebooks, kept as a record.
