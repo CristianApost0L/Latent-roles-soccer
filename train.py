@@ -26,6 +26,8 @@ MODELS = {m.__name__: m for m in (RolFor_SlotAttention, RolFor_OrderNN, RolFor_P
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", default="preprocessed_data_v2")
+    ap.add_argument("--sources", nargs="+", default=["skillcorner", "metrica", "dfl"],
+                    help="use `skillcorner metrica` for the split of the original notebooks")
     ap.add_argument("--out", default="runs")
     ap.add_argument("--models", nargs="+", default=list(MODELS), choices=list(MODELS))
     ap.add_argument("--seeds", nargs="+", type=int, default=[CONF["SEED"]])
@@ -37,7 +39,7 @@ def main():
 
     os.makedirs(args.out, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    splits = load_splits(args.data)  # the split never changes with the training seed
+    splits = load_splits(args.data, sources=args.sources)  # the split never changes with the training seed
     for name, s in splits.items():
         print(f"{name}: {len(s['players'])} windows from {s['files']}")
     print("device:", device)

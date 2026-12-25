@@ -11,7 +11,7 @@ from models.RolFor_OrderNN import RolFor_OrderNN
 from models.RolFor_Physics_Formation import RolFor_Physics_Formation
 from models.RolFor_SlotAttention import RolFor_SlotAttention
 from scripts.augmentations import augment_batch
-from scripts.preprocess import build_windows, fill_short_gaps
+from scripts.preprocess import build_windows, fill_short_gaps, load_dfl
 from scripts.trainer import evaluate
 from train import MODELS
 
@@ -126,3 +126,32 @@ def test_windows_handle_halftime_substitutions_and_missing_targets():
     assert not ((starts < 600) & (ends > 600)).any()
     assert ends.max() <= 1000
     assert (starts < 300).any() and (starts >= 300).any() and (starts >= 600).any()
+
+def test_dfl_loader(tmp_path):
+    (tmp_path / "dfl").mkdir()
+    (tmp_path / "dfl" / "X_match.xml").write_text(
+        '<R><Team Role="guest"><Player PersonId="g1"/></Team><Team Role="home">'
+        '<Player PersonId="h1"/><Player PersonId="hk" PlayingPosition="TW"/></Team></R>')
+    lines = ['<PitchSize X="100.00" Y="68.00" />']
+
+    def track(section, team, person, first, frames, ball=False):
+        lines.append(f'<FrameSet GameSection="{section}" MatchId="X" TeamId="{team}" PersonId="{person}">')
+        for i in frames:
+            extra = f' BallPossession="1" BallStatus="{int(i < 50)}"' if ball else ""
+            lines.append(f'<Frame N="{first + i}" T="t" X="{i * 0.04:.2f}" Y="-1.00" D="0" S="0" A="0" M="1"{extra}/>')
+        lines.append("</FrameSet>")
+
+    for section, first in (("firstHalf", 10000), ("secondHalf", 100000)):
+        track(section, "referee", "r", first, range(100))
+        track(section, "H", "hk", first, range(100))
+        track(section, "H", "h1", first, range(100))
+        track(section, "G", "g1", first, range(50, 100))  # enters late
+        track(section, "BALL", "b", first, range(100), ball=True)
+    (tmp_path / "dfl" / "X_positions.xml").write_text("\n".join(lines))
+    pos, det, team, ball, period = load_dfl(str(tmp_path), "X")
+    assert team.tolist() == [0, 1, 0]  # goalkeeper first
+    assert (period == 1).sum() == (period == 2).sum() == 40
+    # 1 m/s on a 100 m pitch is 1.05 m/s once scaled to 105 m, at every frame
+    assert np.allclose(np.diff(pos[:40, 0, 0]) * 10, 1.05, atol=1e-3)
+    assert np.isnan(pos[:20, 1]).all() and np.isfinite(pos[20:40, 1]).all()
+    assert np.isfinite(ball[:20]).all() and np.isnan(ball[20:40]).all()

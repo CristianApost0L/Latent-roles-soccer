@@ -17,10 +17,11 @@ KEYS = ("players", "ball", "target_players", "target_detected")
 SCALE_M = CONF["PITCH_L"]
 
 
-def load_splits(data_dir, seed=42):
-    """Split by match (80/10/10), same seeded shuffle as the original notebooks."""
-    files = sorted(glob.glob(os.path.join(data_dir, "skillcorner", "*.pt")))
-    files += sorted(glob.glob(os.path.join(data_dir, "metrica", "*.pt")))
+def load_splits(data_dir, seed=42, sources=("skillcorner", "metrica", "dfl")):
+    """Split by match (80/10/10). Without "dfl", this is the split of the original notebooks."""
+    files = []
+    for source in sources:
+        files += sorted(glob.glob(os.path.join(data_dir, source, "*.pt")))
     if len(files) < 3:
         raise FileNotFoundError(f"Expected at least 3 matches in {data_dir}, found {len(files)}")
     random.Random(seed).shuffle(files)

@@ -7,12 +7,20 @@ Models: slot attention, OrderNN (Sinkhorn), two heuristic orderings, and a TranS
 
 ```bash
 pip install -r requirements.txt
-python scripts/download_data.py raw_data          # about 1 GB, public SkillCorner + Metrica data
+python scripts/download_data.py raw_data          # about 3.6 GB, public data
 python scripts/preprocess.py --raw raw_data --out preprocessed_data_v2
 python train.py --data preprocessed_data_v2 --models RolFor_SlotAttention --seeds 42 43 44
 ```
 
 Results are appended to `runs/results.jsonl`, together with kinematic baselines. `kaggle_train.ipynb` runs the same steps on Kaggle.
+
+## Data
+
+- [SkillCorner open data](https://github.com/SkillCorner/opendata): 10 matches, broadcast tracking; off-screen players are extrapolated.
+- [Metrica sample data](https://github.com/metrica-sports/sample-data): 2 matches.
+- [DFL / IDSSE](https://doi.org/10.1038/s41597-025-04505-y) (Bassek et al., 2025; data owner Deutsche Fußball Liga, CC-BY 4.0): 7 matches, optical tracking.
+
+`train.py` uses every source; `--sources skillcorner metrica` gives the split of the original notebooks.
 
 ## Notebooks
 

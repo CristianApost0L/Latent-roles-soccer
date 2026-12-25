@@ -1,10 +1,11 @@
 """
-Build forecasting windows from raw SkillCorner / Metrica tracking data.
+Build forecasting windows from raw SkillCorner / Metrica / DFL tracking data.
 
     python scripts/preprocess.py --raw raw_data --out preprocessed_data_v2
 
 Expected layout (see README): raw/skillcorner/{id}_match.json,
-raw/skillcorner/{id}_tracking_extrapolated.jsonl, raw/metrica/Sample_Game_*.csv
+raw/skillcorner/{id}_tracking_extrapolated.jsonl, raw/metrica/Sample_Game_*.csv,
+raw/dfl/{id}_match.xml, raw/dfl/{id}_positions.xml
 
 Positions are stored divided by PITCH_L on BOTH axes, so one unit is 105 m
 along x and along y.
@@ -12,7 +13,9 @@ along x and along y.
 import argparse
 import json
 import os
+import re
 import sys
+import xml.etree.ElementTree as ET
 from collections import Counter
 
 import numpy as np
@@ -24,6 +27,7 @@ from src.constants import CONF
 
 SKILLCORNER_IDS = ["2017461", "2015213", "2013725", "2011166", "2006229",
                    "1996435", "1953632", "1925299", "1899585", "1886347"]
+DFL_IDS = ["J03WMX", "J03WN1", "J03WOH", "J03WOY", "J03WPY", "J03WQQ", "J03WR9"]
 
 L, W, FREQ = CONF["PITCH_L"], CONF["PITCH_W"], CONF["FREQ"]
 T_IN, T_OUT, STEP = CONF["IN_WIN"], CONF["OUT_WIN"], CONF["OUT_STEP"]
@@ -86,6 +90,70 @@ def load_skillcorner(raw, mid):
     return pos * scale, det, team, ball * scale, period
 
 
+def resample(t, data):
+    """Linear interpolation of data [T, C], sampled at times t (s), on an exact FREQ grid.
+
+    Averaging 100 ms bins of a 25 Hz signal alternates between 2 and 3 samples and
+    makes velocities oscillate.
+    """
+    grid = np.arange(t[0], t[-1], 1.0 / FREQ)
+    hi = np.clip(np.searchsorted(t, grid), 1, len(t) - 1)
+    a = ((grid - t[hi - 1]) / (t[hi] - t[hi - 1]))[:, None]
+    out = data[hi - 1] * (1 - a) + data[hi] * a
+    # On an exact sample only that sample counts: 0 * NaN from the other one is NaN
+    out = np.where(a > 1 - 1e-6, data[hi], out)
+    return np.where(a < 1e-6, data[hi - 1], out)
+
+
+def load_dfl(raw, mid):
+    """DFL / IDSSE optical tracking (25 Hz, metres). Same outputs as load_skillcorner."""
+    base = os.path.join(raw, "dfl", mid)
+    squad = []  # (is not goalkeeper, person id, team)
+    for team in ET.parse(f"{base}_match.xml").getroot().iter("Team"):
+        side = {"home": 0, "guest": 1}[team.get("Role")]
+        squad += [(p.get("PlayingPosition") != "TW", p.get("PersonId"), side) for p in team.iter("Player")]
+    squad.sort(key=lambda s: s[0])  # goalkeepers first, stable
+    col = {pid: i for i, (_, pid, _) in enumerate(squad)}
+    ball_col = len(squad)
+    sections = {"firstHalf": 1, "secondHalf": 2}
+
+    # One <Frame> per line; files are about 400 MB, so stream them instead of building a tree.
+    head = re.compile(r'GameSection="(\w+)".*TeamId="([^"]+)" PersonId="([^"]+)"')
+    frame = re.compile(r'N="(\d+)".* X="([-\d.]+)" Y="([-\d.]+)"')
+    tracks, pitch, current = {}, None, None
+    with open(f"{base}_positions.xml", encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("<Frame "):
+                # Outside active play the ball is not a useful input; Metrica leaves it empty too.
+                if current is not None and not (is_ball and 'BallStatus="1"' not in line):
+                    n, x, y = frame.search(line).groups()
+                    current.append((int(n), float(x), float(y)))
+            elif line.startswith("<FrameSet "):
+                section, team_id, person = head.search(line).groups()
+                is_ball = team_id == "BALL"
+                c = ball_col if is_ball else col.get(person)
+                current = None
+                if c is not None and section in sections:
+                    current = tracks.setdefault((sections[section], c), [])
+            elif line.startswith("<PitchSize "):
+                pitch = [float(v) for v in re.findall(r'"([\d.]+)"', line)]
+
+    out, periods = [], []
+    for per in sorted({k[0] for k in tracks}):
+        rows = {c: np.array(v) for (s, c), v in tracks.items() if s == per and v}
+        first = int(min(r[0, 0] for r in rows.values()))
+        last = int(max(r[-1, 0] for r in rows.values()))
+        data = np.full((last - first + 1, ball_col + 1, 2), np.nan)
+        for c, r in rows.items():
+            data[r[:, 0].astype(int) - first, c] = r[:, 1:]
+        out.append(resample(np.arange(len(data)) / 25.0, data.reshape(len(data), -1)))
+        periods.append(np.full(len(out[-1]), per))
+    xy = np.concatenate(out).reshape(-1, ball_col + 1, 2) * np.array([L / pitch[0], W / pitch[1]])
+    pos, ball = xy[:, :-1].astype(np.float32), xy[:, -1].astype(np.float32)
+    team = np.array([s[2] for s in squad])
+    return pos, ~np.isnan(pos).any(-1), team, ball, np.concatenate(periods)
+
+
 def load_metrica(raw, game):
     """Same outputs as load_skillcorner. All Metrica players are detected."""
     def read(side):
@@ -102,15 +170,8 @@ def load_metrica(raw, game):
     out, periods = [], []
     for per in np.unique(home[:n, 0]):
         rows = home[:n, 0] == per
-        t = home[:n, 2][rows]
-        # Sample at exact 0.1 s instants: averaging 100 ms bins of a 25 Hz signal
-        # alternates between 2 and 3 samples and makes velocities oscillate.
-        grid = np.arange(t[0], t[-1], 1.0 / FREQ)
-        hi = np.clip(np.searchsorted(t, grid), 1, len(t) - 1)
-        a = ((grid - t[hi - 1]) / (t[hi] - t[hi - 1]))[:, None]
-        d = data[rows]
-        out.append(d[hi - 1] * (1 - a) + d[hi] * a)
-        periods.append(np.full(len(grid), int(per)))
+        out.append(resample(home[:n, 2][rows], data[rows]))
+        periods.append(np.full(len(out[-1]), int(per)))
     xy = np.concatenate(out).reshape(-1, n_home + n_away + 1, 2)
     xy = (xy - 0.5) * np.array([L, -W])
     pos, ball = xy[:, :-1].astype(np.float32), xy[:, -1].astype(np.float32)
@@ -178,16 +239,17 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--raw", default="raw_data")
     ap.add_argument("--out", default="preprocessed_data_v2")
-    ap.add_argument("--only", help="process one recording, e.g. match_0 or game_1")
+    ap.add_argument("--only", help="process one recording, e.g. match_0, game_1 or dfl_3")
     args = ap.parse_args()
 
     jobs = [("skillcorner", f"match_{i}", mid) for i, mid in enumerate(SKILLCORNER_IDS)]
     jobs += [("metrica", f"game_{i}", i + 1) for i in range(2)]
+    jobs += [("dfl", f"dfl_{i}", mid) for i, mid in enumerate(DFL_IDS)]
+    loaders = {"skillcorner": load_skillcorner, "metrica": load_metrica, "dfl": load_dfl}
     for source, name, key in jobs:
         if args.only and args.only != name:
             continue
-        load = load_skillcorner if source == "skillcorner" else load_metrica
-        pos, det, team, ball, period = load(args.raw, key)
+        pos, det, team, ball, period = loaders[source](args.raw, key)
         keep, drop = build_windows(pos, det, team, ball, period)
         data = {k: torch.from_numpy(np.asarray(v)) for k, v in keep.items()}
         data["n_sequences"] = drop["kept"]
