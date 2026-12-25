@@ -8,7 +8,8 @@ therefore not copied here. Network and optimiser settings come from their footba
 Differences:
 - the loop is ours: theirs needs Lightning and wandb, and selects the checkpoint on the test set;
 - position scaling follows this pitch (metres, origin at the centre), again to about [-2, 2];
-- the K futures are rolled out as one batch instead of one after the other.
+- the K futures are rolled out as one batch instead of one after the other;
+- matrix products use TF32, which nearly halves the step time on an A100. Training needs about 36 GB.
 """
 import argparse
 import json
@@ -114,6 +115,7 @@ def main():
     if args.max_scenes:
         splits = {k: v[:args.max_scenes] for k, v in splits.items()}
     torch.manual_seed(args.seed)
+    torch.set_float32_matmul_precision("high")
     train = rotate_half_turn(splits["train"]).to(args.device)
     model = CausalTrajModel(**cfg["model"]["args"]).to(args.device)
     opt = torch.optim.AdamW(model.parameters(), lr=uo["lr"], weight_decay=uo["weight_decay"], betas=(0.9, 0.95))
