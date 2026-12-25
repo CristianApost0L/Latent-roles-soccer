@@ -2,6 +2,7 @@
 
     python -m benchmark.train_multifuture --data benchmark_data/bundesliga             # no roles
     python -m benchmark.train_multifuture --data benchmark_data/bundesliga --slots 11  # latent roles
+    python -m benchmark.train_multifuture --data benchmark_data/bundesliga --slots 11 --roles per_future
 
 The best of the K joint futures receives the loss (scene-level winner takes all), plus a small
 share for the mean over futures, which keeps the unused ones plausible. The checkpoint is
@@ -42,6 +43,8 @@ def main():
     ap.add_argument("--protocol", default="official", choices=["official", "match"])
     ap.add_argument("--test-match", type=int)
     ap.add_argument("--slots", type=int, default=1, help="latent roles; 1 = none")
+    ap.add_argument("--roles", default="shared", choices=["shared", "per_future"],
+                    help="one role assignment per scene, or a new one in every future")
     ap.add_argument("--dim", type=int, default=128)
     ap.add_argument("--dropout", type=float, default=0.1)
     ap.add_argument("--avg-weight", type=float, default=0.1)
@@ -60,7 +63,7 @@ def main():
         splits = {k: v[:args.max_scenes] for k, v in splits.items()}
     torch.manual_seed(args.seed)
     train = splits["train"].to(args.device)
-    model = MultiFuture(modes=K, dim=args.dim, num_slots=args.slots, dropout=args.dropout).to(args.device)
+    model = MultiFuture(modes=K, dim=args.dim, num_slots=args.slots, roles=args.roles, dropout=args.dropout).to(args.device)
     averaged = copy.deepcopy(model).eval().requires_grad_(False)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     steps = math.ceil(len(train) / args.batch_size)
@@ -105,7 +108,7 @@ def main():
               f"{time.time() - start:.0f}s{mark}", flush=True)
 
     averaged.load_state_dict(best["model"])
-    result = {"model": f"MultiFuture_s{args.slots}", "args": vars(args), "epoch": best["epoch"], "val": best["val"],
+    result = {"model": f"MultiFuture_s{args.slots}" + ("_per_future" if args.roles == "per_future" else ""), "args": vars(args), "epoch": best["epoch"], "val": best["val"],
               "test": evaluate(averaged, splits["test"], args.device), "seconds": round(time.time() - start)}
     with open(os.path.join(args.out, "results.jsonl"), "a", encoding="utf-8") as f:
         f.write(json.dumps(result) + "\n")

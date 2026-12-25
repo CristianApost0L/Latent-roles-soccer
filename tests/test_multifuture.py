@@ -17,10 +17,13 @@ def scenes(B=3):
     return torch.randn(B, 1, AGENTS, 2) * 15 + torch.randn(B, 1, AGENTS, 2) * 0.3 * t
 
 
-@pytest.mark.parametrize("slots", [1, 5])
-def test_every_parameter_gets_a_finite_gradient(slots):
+ROLES = [(1, "shared"), (5, "shared"), (5, "per_future")]
+
+
+@pytest.mark.parametrize("slots,roles", ROLES)
+def test_every_parameter_gets_a_finite_gradient(slots, roles):
     x = scenes()
-    model = MultiFuture(dim=32, num_slots=slots)
+    model = MultiFuture(dim=32, num_slots=slots, roles=roles)
     pred = model(x[:, :OBS])
     assert pred.shape == (3, K, FUT, AGENTS, 2)
     joint_loss(pred, x[:, OBS:], 0.1).backward()
@@ -34,12 +37,21 @@ def test_training_starts_from_damped_velocity():
     assert (pred - kinematic(0.95)(x[:, :OBS])).abs().max() < 1.0
 
 
-@pytest.mark.parametrize("slots", [1, 5])
-def test_player_order_inside_a_team_does_not_matter(slots):
+@pytest.mark.parametrize("slots,roles", ROLES)
+def test_player_order_inside_a_team_does_not_matter(slots, roles):
     x = scenes()[:, :OBS]
-    model = MultiFuture(dim=32, num_slots=slots).eval()
+    model = MultiFuture(dim=32, num_slots=slots, roles=roles).eval()
     order = torch.cat([torch.tensor([0]), 1 + torch.randperm(11), 12 + torch.randperm(11)])
     assert torch.allclose(model(x[:, :, order]), model(x)[:, :, :, order], atol=1e-3)
+
+
+def test_roles_can_differ_between_futures():
+    model = MultiFuture(dim=32, num_slots=5, roles="per_future").eval()
+    model(scenes()[:, :OBS])
+    attn = model.role_attention
+    assert attn.shape == (3, K, 5, AGENTS - 1)
+    assert torch.allclose(attn.sum(2), torch.ones(3, K, AGENTS - 1), atol=1e-5)
+    assert not torch.allclose(attn[:, 0], attn[:, 1], atol=1e-4)
 
 
 def test_loss_is_the_benchmark_metric():

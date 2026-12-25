@@ -20,13 +20,18 @@ class MultiFuture(nn.Module):
     order of the players inside a team does not matter.
 
     num_slots > 1 adds latent roles: slot attention over the players, read back by each player.
+    roles="shared": one soft assignment per scene, the same in every future.
+    roles="per_future": every future assigns the players to the roles again, so a player can
+    keep its role in one future and take another role in the next.
 
     Input past [B, T, N, 2] in metres, agent 0 = ball, then two teams of equal size.
     Output [B, K, future, N, 2] in metres.
     """
     def __init__(self, future=30, modes=20, dim=128, encoder_layers=2, decoder_layers=2, num_slots=1,
-                 dropout=0.1, hz=6.25, decay=0.95, half_length=52.5):
+                 roles="shared", dropout=0.1, hz=6.25, decay=0.95, half_length=52.5):
         super().__init__()
+        if roles not in ("shared", "per_future"):
+            raise ValueError(f"unknown roles {roles}")
         self.future, self.modes, self.hz, self.half_length = future, modes, hz, half_length
         self.register_buffer("anchor", torch.cumsum(decay ** torch.arange(future, dtype=torch.float32), 0))
         self.input_fc = nn.Linear(9, dim)
@@ -38,6 +43,11 @@ class MultiFuture(nn.Module):
         if num_slots > 1:
             self.slot_attention = SlotAttention(num_slots, dim, dim, hidden_dim=dim * 2)
             self.role_fc = nn.Linear(dim, dim)
+        self.role_query = None
+        if num_slots > 1 and roles == "per_future":
+            self.role_query = nn.Sequential(nn.LayerNorm(dim), nn.Linear(dim, dim), nn.GELU(), nn.Linear(dim, dim))
+            self.role_key = nn.Sequential(nn.LayerNorm(dim), nn.Linear(dim, dim, bias=False))
+        self.role_attention = None  # last assignment, [B, S, N] or [B, K, S, N], for diagnostics
         self.mode_emb = nn.Parameter(torch.randn(modes, dim))
         self.over_agents = nn.ModuleList(attention_layer(dim, dropout) for _ in range(decoder_layers))
         self.over_modes = nn.ModuleList(attention_layer(dim, dropout) for _ in range(decoder_layers))
@@ -61,13 +71,18 @@ class MultiFuture(nn.Module):
         h = self.temporal_encoder(h.transpose(1, 2).reshape(B * N, T, -1))[:, -1].view(B, N, -1)
         for layer in self.encoder:
             h = layer(h)
-        if self.slot_attention is not None:
-            slots, attn = self.slot_attention(h[:, 1:])
-            roles = self.role_fc(torch.einsum("bsn,bsd->bnd", attn, slots))
-            h = torch.cat([h[:, :1], h[:, 1:] + roles], 1)
-
         K = self.modes
         q = h.unsqueeze(1) + self.mode_emb.view(1, K, 1, -1)  # [B, K, N, D]
+        if self.slot_attention is not None:
+            slots, attn = self.slot_attention(h[:, 1:])
+            if self.role_query is None:
+                context = torch.einsum("bsn,bsd->bnd", attn, slots).unsqueeze(1)
+            else:
+                logits = torch.einsum("bknd,bsd->bksn", self.role_query(q[:, :, 1:]), self.role_key(slots))
+                attn = (logits * slots.shape[-1] ** -0.5).softmax(2)
+                context = torch.einsum("bksn,bsd->bknd", attn, slots)
+            self.role_attention = attn.detach()
+            q = torch.cat([q[:, :, :1], q[:, :, 1:] + self.role_fc(context)], 2)
         for agents, modes in zip(self.over_agents, self.over_modes):
             q = agents(q.reshape(B * K, N, -1)).view(B, K, N, -1)
             q = modes(q.transpose(1, 2).reshape(B * N, K, -1)).view(B, N, K, -1).transpose(1, 2)
