@@ -1,0 +1,26 @@
+# Data and weights (too large for GitHub)
+*.pt
+*.pth
+*.zip
+*.part
+preprocessed_data*/
+raw_data/
+runs/
+
+# Third-party papers (copyright) and personal documents
+papers/
+AMl_project_report.pdf
+
+# Generated media
+animations/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Secrets
+.env
+kaggle.json

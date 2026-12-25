@@ -1,0 +1,19 @@
+# Core PyTorch (install first)
+torch
+
+# Data & Visualization
+pandas
+numpy
+matplotlib
+seaborn
+
+# ML & Utilities
+scikit-learn
+tqdm
+
+# Notebook & HTTP
+requests
+ipykernel
+
+# Video/Animations (cross-platform FFmpeg)
+imageio-ffmpeg
