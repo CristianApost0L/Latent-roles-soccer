@@ -109,6 +109,3 @@ class TemporalConvNet(nn.Module):
         out = self.network(x)
         # Transpose back to [B, T, C]
         return out.transpose(1, 2)
-
-
-print("Temporal Convolutional Network defined")

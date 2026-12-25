@@ -9,6 +9,7 @@ seaborn
 
 # ML & Utilities
 scikit-learn
+scipy
 tqdm
 
 # Notebook & HTTP

@@ -43,5 +43,3 @@ class StableSinkhorn(nn.Module):
             Z = Z - torch.logsumexp(Z, dim=-2, keepdim=True)
 
         return torch.exp(Z)
-
-print("StableSinkhorn defined (Log-Space version)")

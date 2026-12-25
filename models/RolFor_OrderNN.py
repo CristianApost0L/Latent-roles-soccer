@@ -1,4 +1,4 @@
-import math
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -6,7 +6,10 @@ import torch.nn.functional as F
 import sys
 import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from scipy.optimize import linear_sum_assignment
 from src.constants import CONF
+from models.StableSinkhorn import StableSinkhorn
+from models.TemporalConvNet import TemporalConvNet
 
 class RolFor_OrderNN(nn.Module):
     """
@@ -19,7 +22,7 @@ class RolFor_OrderNN(nn.Module):
         time_steps: Input time steps (historical length)
         sinkhorn_iter: Number of Sinkhorn iterations
     """
-    def __init__(self, num_nodes=22, in_features=2, hidden_dim=256, pred_len=10, time_steps=60, sinkhorn_iter=20):
+    def __init__(self, num_nodes=22, in_features=2, hidden_dim=256, pred_len=CONF["pred_len"], time_steps=CONF["IN_WIN"], sinkhorn_iter=CONF["SINKHORN_ITER"], **kwargs):
         super().__init__()
         self.num_nodes = num_nodes
         self.time_steps = time_steps
@@ -44,8 +47,9 @@ class RolFor_OrderNN(nn.Module):
         self.role_emb = nn.Linear(5, hidden_dim)
         
         # Same architecture as previous models for prediction
-        self.A_s = nn.Parameter(torch.randn(num_nodes, num_nodes) * 0.1)
-        self.A_t = nn.Parameter(torch.eye(time_steps) * 0.1)
+        # Near-identity start: softmax(0.1 * eye) is almost uniform and averages all frames together
+        self.A_s = nn.Parameter(torch.randn(num_nodes, num_nodes) * 0.1 + 3.0 * torch.eye(num_nodes))
+        self.A_t = nn.Parameter(torch.eye(time_steps) * 5.0)
         
         self.gcn_layers = nn.ModuleList([nn.Linear(hidden_dim, hidden_dim) for _ in range(2)])
         self.norms = nn.ModuleList([nn.LayerNorm(hidden_dim) for _ in range(2)])
@@ -89,7 +93,7 @@ class RolFor_OrderNN(nn.Module):
         # --- A. FEATURE ENGINEERING ---
 
         # 1. Velocity History
-        vel_hist = torch.cat([torch.zeros_like(x_players[:, :1]), x_players[:, 1:] - x_players[:, :-1]], dim=1)
+        vel_hist = torch.cat([torch.zeros_like(x_players[:, :1]), x_players[:, 1:] - x_players[:, :-1]], dim=1) * CONF["VEL_SCALE"]
         
         # 2. Team ID (0-10 Home=1, 11-21 Away=-1)
         team_id = torch.ones(B, T, N, 1, device=device)
@@ -100,7 +104,7 @@ class RolFor_OrderNN(nn.Module):
         
         # Ball context features
         if x_ball.dim() == 3:
-             b_vel = torch.cat([torch.zeros_like(x_ball[:, :1]), x_ball[:, 1:] - x_ball[:, :-1]], dim=1)
+             b_vel = torch.cat([torch.zeros_like(x_ball[:, :1]), x_ball[:, 1:] - x_ball[:, :-1]], dim=1) * CONF["VEL_SCALE"]
              b_team = torch.zeros(B, T, 1, device=device) 
              b_inputs = torch.cat([x_ball, b_vel, b_team], dim=-1)
              b_last = b_inputs[:, -1] # [B, 5]
@@ -114,10 +118,15 @@ class RolFor_OrderNN(nn.Module):
 
         # 2. Sinkhorn Normalization to obtain Soft Permutation Matrix
         P_soft = self.sinkhorn(logits, training=self.training, noise_factor=noise_factor)
+        # Entropy of the soft matrix: on the hard one it is always zero
+        self.aux_loss = -(P_soft * (P_soft + 1e-9).log()).sum(dim=-1).mean() / np.log(N)
         
         # 3. Hard Permutation
-        idx = P_soft.max(dim=-1)[1]
-        P_hard = F.one_hot(idx, num_classes=N).float()
+        # Row-wise argmax can give one player to two roles and drop another player,
+        # whose predicted displacement is then exactly zero. Hungarian matching cannot.
+        cost = -P_soft.detach().cpu().numpy()
+        idx = torch.as_tensor(np.stack([linear_sum_assignment(m)[1] for m in cost]), device=device)
+        P_hard = F.one_hot(idx, num_classes=N).to(P_soft.dtype)
         
         # 4. Straight-Through Estimator Logic
         if not self.training or hard:
@@ -154,7 +163,7 @@ class RolFor_OrderNN(nn.Module):
         # Ball Context
         ball_emb = self.ball_embed(x_ball[:, -1, :]).repeat_interleave(N, dim=0)
         decoder_in = torch.cat([h_encoded, ball_emb], dim=1)
-        delta_ordered = self.head(decoder_in).view(B, N, self.pred_len, 2)
+        delta_ordered = self.head(decoder_in).view(B, N, self.pred_len, 2) * CONF["METRE"]
         
         # Inverse Permutation
         delta_original = torch.einsum('bmn,bnlf->bmlf', P_matrix.transpose(1, 2), delta_ordered)
@@ -168,4 +177,5 @@ class RolFor_OrderNN(nn.Module):
              
         return pred
 
-print("RolFor_OrderNN")
+    def get_aux_loss(self):
+        return self.aux_loss

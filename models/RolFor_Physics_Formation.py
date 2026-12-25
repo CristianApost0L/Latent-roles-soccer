@@ -7,6 +7,7 @@ import sys
 import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src.constants import CONF
+from models.TemporalConvNet import TemporalConvNet
 
 class RolFor_Physics_Formation(nn.Module):
     """
@@ -57,8 +58,9 @@ class RolFor_Physics_Formation(nn.Module):
         self.role_emb = nn.Linear(internal_input_dim, hidden_dim) 
         
         # Learnable adjacency matrix (spatial and temporal)
-        self.A_s = nn.Parameter(torch.randn(num_nodes, num_nodes) * 0.1)
-        self.A_t = nn.Parameter(torch.eye(time_steps) * 0.1)
+        # Near-identity start: softmax(0.1 * eye) is almost uniform and averages all frames together
+        self.A_s = nn.Parameter(torch.randn(num_nodes, num_nodes) * 0.1 + 3.0 * torch.eye(num_nodes))
+        self.A_t = nn.Parameter(torch.eye(time_steps) * 5.0)
         
         # Graph Convolutional Network layers
         self.gcn_layers = nn.ModuleList([
@@ -148,7 +150,8 @@ class RolFor_Physics_Formation(nn.Module):
         else:
             vel = torch.zeros_like(x_players[:, -1])
             
-        steps = torch.arange(1, self.pred_len + 1, device=x_players.device).view(1, 1, self.pred_len, 1)
+        # el is a per-frame displacement (0.1 s) while waypoints are OUT_STEP frames (1 s) apart
+        steps = CONF["OUT_STEP"] * torch.arange(1, self.pred_len + 1, device=x_players.device).view(1, 1, self.pred_len, 1)
         physics_pred = x_players[:, -1].unsqueeze(2) + (vel.unsqueeze(2) * steps) # [B, N, pred_len, 2]
         
         # 2. Compute Formation-based Permutation Matrix
@@ -158,7 +161,7 @@ class RolFor_Physics_Formation(nn.Module):
         sort_idx = torch.argsort(x_players[:, -1, :, 0], dim=1) # [B, N]
         
         # Feature Engineering: Position + Velocity
-        vel_hist = torch.cat([torch.zeros_like(x_players[:, :1]), x_players[:, 1:] - x_players[:, :-1]], dim=1)
+        vel_hist = torch.cat([torch.zeros_like(x_players[:, :1]), x_players[:, 1:] - x_players[:, :-1]], dim=1) * CONF["VEL_SCALE"]
         x_inputs = torch.cat([x_players, vel_hist], dim=-1)
                              
         # 3. Apply Permutation
@@ -205,7 +208,7 @@ class RolFor_Physics_Formation(nn.Module):
         decoder_in = torch.cat([h_encoded, ball_emb_exp], dim=1)
         
         # 9. Decode Correction
-        delta_ordered = self.head(decoder_in).view(B, N, self.pred_len, 2)
+        delta_ordered = self.head(decoder_in).view(B, N, self.pred_len, 2) * CONF["METRE"]
         
         # 10. Inverse Permutation
         #delta_original = torch.einsum('bmn,bnlf->bmlf', P.transpose(1, 2), delta_ordered)
@@ -220,10 +223,8 @@ class RolFor_Physics_Formation(nn.Module):
         final_pred = final_pred.permute(0, 2, 1, 3) # [B, T_out, N, 2]
         
         if kwargs.get('return_permutation', False):
-             return final_pred, P
+             return final_pred, F.one_hot(sort_idx, num_classes=N).float()
              
         return final_pred
         
     def get_aux_loss(self): return torch.tensor(0.0).to(self.A_s.device)
-
-print("RolFor_Physics_Formation defined")

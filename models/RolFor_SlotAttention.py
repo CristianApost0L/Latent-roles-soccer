@@ -7,6 +7,8 @@ import sys
 import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src.constants import CONF
+from models.SlotAttention import SlotAttention
+from models.TemporalConvNet import TemporalConvNet
 
 class RolFor_SlotAttention(nn.Module):
     """
@@ -72,8 +74,7 @@ class RolFor_SlotAttention(nn.Module):
         # --- Projection to Slot Space ---
         self.encoder_proj = nn.Sequential(
             nn.Linear(hidden_dim, slot_dim),
-            nn.LayerNorm(slot_dim),
-            nn.ReLU()
+            nn.LayerNorm(slot_dim)
         )
         
         # --- Slot Attention Module ---
@@ -102,12 +103,13 @@ class RolFor_SlotAttention(nn.Module):
         
         # --- Decoder ---
         self.slot_decoder = nn.Sequential(
-            nn.Linear(slot_dim * 2, hidden_dim), # slot + ball
+            nn.Linear(slot_dim * 3, hidden_dim), # player + its role context + ball
             nn.ReLU(),
             nn.Linear(hidden_dim, hidden_dim),
             nn.ReLU(),
             nn.Linear(hidden_dim, pred_len * 2)
         )
+        self.aux_loss = None
         
     def forward(self, x_players, x_ball, temperature=1.0, num_samples=1, **kwargs):
         """
@@ -139,8 +141,8 @@ class RolFor_SlotAttention(nn.Module):
         acc = torch.zeros_like(vel)
         acc[:, 1:] = vel[:, 1:] - vel[:, :-1]
         
-        vel = vel * 10.0
-        acc = acc * 10.0
+        vel = vel * CONF["VEL_SCALE"]
+        acc = acc * CONF["VEL_SCALE"] * CONF["FREQ"]
         
         # Relative Ball Position
         ball_pos = x_ball.unsqueeze(2) # [B, T, 1, 2]
@@ -180,34 +182,40 @@ class RolFor_SlotAttention(nn.Module):
         # attn:  [B, Num_Slots, N] -> Chi appartiene a quale slot?
         slots, attn = self.slot_attention(h_players, temperature=temperature)
         
+        self.aux_loss = self._assignment_loss(attn)
+
         # --- 5. DECODING ---
-        # Aggiungiamo il contesto della palla
-        ball_last = x_ball[:, -1, :]
-        ball_emb = self.ball_embed(ball_last).unsqueeze(1).repeat(1, self.num_slots, 1)
-        
-        # Slot Interaction with Transformer
+        # Roles exchange information, then every player reads its own mix of roles.
         slots = self.slot_interaction(slots)
-        
-        # Slot-wise Decoding
-        decoder_in = torch.cat([slots, ball_emb], dim=-1)
-        delta_slots = self.slot_decoder(decoder_in).view(B, self.num_slots, self.pred_len, 2)
-        
-        # --- 6. Assemble Player Predictions ---
-        attn_T = attn.transpose(1, 2)
-        
-        delta_players = torch.einsum('bns,bsld->bnld', attn_T, delta_slots)
-    
+        role_context = torch.einsum('bsn,bsd->bnd', attn, slots)
+        ball_emb = self.ball_embed(x_ball[:, -1, :]).unsqueeze(1).expand(-1, N, -1)
+
+        # The player's own embedding must reach the decoder. Decoding slots only and
+        # mixing the results with `attn` makes every output a convex combination of
+        # the slot outputs: with flat attention all 22 players get the same motion.
+        decoder_in = torch.cat([h_players, role_context, ball_emb], dim=-1)
+        delta_players = self.slot_decoder(decoder_in).view(B, N, self.pred_len, 2) * CONF["METRE"]
+
+        # --- 6. PLAYER PREDICTIONS ---
         last_pos = x_players[:, -1, :, 0:2].unsqueeze(2)
-        pred = last_pos + torch.cumsum(delta_players, dim=2)
-        
-        pred = pred.permute(0, 2, 1, 3) 
-        
+        pred = (last_pos + torch.cumsum(delta_players, dim=2)).permute(0, 2, 1, 3)
+
         if kwargs.get('return_attention', False):
             return pred, attn
-            
         return pred
-        
-    def get_aux_loss(self): 
-        return torch.tensor(0.0, device=self.input_fc.weight.device)
 
-print("RolFor_SlotAttention defined")
+    @staticmethod
+    def _assignment_loss(attn):
+        """Zero when each player picks one slot and all slots are used equally.
+
+        H(slot | player) rewards sharp assignments; log(S) - H(slot) penalises
+        putting every player in the same slot. Both are scaled to [0, 1].
+        """
+        log_s = math.log(attn.shape[1])
+        conditional = -(attn * (attn + 1e-9).log()).sum(dim=1).mean()
+        usage = attn.mean(dim=(0, 2))
+        marginal = -(usage * (usage + 1e-9).log()).sum()
+        return (conditional + log_s - marginal) / log_s
+
+    def get_aux_loss(self):
+        return self.aux_loss

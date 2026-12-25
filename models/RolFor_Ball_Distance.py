@@ -7,6 +7,7 @@ import sys
 import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src.constants import CONF
+from models.TemporalConvNet import TemporalConvNet
 
 class RolFor_Ball_Distance(nn.Module):
     """
@@ -55,8 +56,9 @@ class RolFor_Ball_Distance(nn.Module):
         self.role_emb = nn.Linear(in_features, hidden_dim)
         
         # Learnable adjacency matrix (spatial and temporal)
-        self.A_s = nn.Parameter(torch.randn(num_nodes, num_nodes) * 0.1)
-        self.A_t = nn.Parameter(torch.eye(time_steps) * 0.1)
+        # Near-identity start: softmax(0.1 * eye) is almost uniform and averages all frames together
+        self.A_s = nn.Parameter(torch.randn(num_nodes, num_nodes) * 0.1 + 3.0 * torch.eye(num_nodes))
+        self.A_t = nn.Parameter(torch.eye(time_steps) * 5.0)
 
         # Graph Convolutional Network layers
         self.gcn_layers = nn.ModuleList([
@@ -185,7 +187,8 @@ class RolFor_Ball_Distance(nn.Module):
         B, T, N, F_in = x_players.shape
 
         # 1. Compute Permutation Matrix
-        P_matrix = self._compute_heuristic_P(x_players[:, -1], x_ball[:, -1])
+        # Greedy matching reads single values in a loop: on the GPU each read is a sync
+        P_matrix = self._compute_heuristic_P(x_players[:, -1].cpu(), x_ball[:, -1].cpu()).to(x_players.device)
 
         # 2. Apply Permutation
         x_ordered = torch.einsum('bnm,btmf->btnf', P_matrix, x_players)
@@ -229,7 +232,7 @@ class RolFor_Ball_Distance(nn.Module):
 
         # 9. Decode
         decoder_in = torch.cat([h_encoded, ball_emb_exp], dim=1)
-        delta_ordered = self.head(decoder_in).view(B, N, self.pred_len, 2)
+        delta_ordered = self.head(decoder_in).view(B, N, self.pred_len, 2) * CONF["METRE"]
 
         # 10. Inverse Permutation
         delta_original = torch.einsum('bmn,bnlf->bmlf', P_matrix.transpose(1, 2), delta_ordered)
@@ -246,5 +249,3 @@ class RolFor_Ball_Distance(nn.Module):
         return pred
 
     def get_aux_loss(self): return torch.tensor(0.0).to(self.A_s.device)
-
-print("RolFor_Ball_Distance defined")

@@ -78,6 +78,9 @@ class TranSPORTmer(nn.Module):
         # Appended along social axis as an extra agent
         self.cls_token = nn.Parameter(torch.randn(1, 1, 1, hidden_dim)) 
 
+        # Marks future frames, which carry no observation
+        self.mask_token = nn.Parameter(torch.randn(1, 1, 1, hidden_dim) * 0.02)
+
         # 3. Positional Encoder [cite: 741]
         self.pos_enc = PositionalEncoding(hidden_dim)
 
@@ -153,9 +156,9 @@ class TranSPORTmer(nn.Module):
         x_obs = torch.cat([x_players, x_ball_exp], dim=2)
         
         # 2. Pad for Future Prediction (Holistic Approach)
-        # We append 'pred_len' zeros to the time dimension
-        zeros_future = torch.zeros(B, self.pred_len, N + 1, F, device=device)
-        x_full = torch.cat([x_obs, zeros_future], dim=1) # [B, T_total, N+1, 2]
+        # Future frames repeat the last position; (0, 0) would mean "on the centre spot"
+        future = x_obs[:, -1:].expand(-1, self.pred_len, -1, -1)
+        x_full = torch.cat([x_obs, future], dim=1) # [B, T_total, N+1, 2]
         T_total = x_full.shape[1]
 
         # 3. Create Mask M [cite: 674]
@@ -164,7 +167,7 @@ class TranSPORTmer(nn.Module):
         mask[:, T_hist:, :, :] = 1.0 
 
         # 4. Initial Embedding (rFFN)
-        emb = self.rffn_in(x_full) # [B, T_total, N+1, D]
+        emb = self.rffn_in(x_full) + mask * self.mask_token # [B, T_total, N+1, D]
 
         # 5. Append CLS Extra Agent [cite: 747]
         # CLS exists for all timesteps
@@ -189,7 +192,8 @@ class TranSPORTmer(nn.Module):
         traj_embs = J_final[:, :, :-1, :] # [B, T_total, N+1, D]
         
         # Predict positions
-        pred_full = self.traj_head(traj_embs) # [B, T_total, N+1, 2]
+        # Displacement from the last observed position, like the other models
+        pred_full = x_obs[:, -1:] + self.traj_head(traj_embs) * CONF["METRE"] # [B, T_total, N+1, 2]
 
         # 10. Mixing (Propagate visible values) [cite: 758]
         # If Mask=0 (Visible), use Input. If Mask=1 (Hidden), use Prediction.
@@ -205,5 +209,3 @@ class TranSPORTmer(nn.Module):
             pred_future = pred_future.unsqueeze(1).repeat(1, num_samples, 1, 1, 1)
         
         return pred_future
-
-print("TranSPORTmer defined (Holistic Architecture)")
