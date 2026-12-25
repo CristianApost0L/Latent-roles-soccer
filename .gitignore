@@ -5,6 +5,7 @@
 *.part
 preprocessed_data*/
 raw_data/
+benchmark_data/
 runs/
 
 # Third-party papers (copyright) and personal documents

@@ -1,0 +1,48 @@
+diff --git a/models/backbone.py b/models/backbone.py
+index 5e61e8e..2e36256 100644
+--- a/models/backbone.py
++++ b/models/backbone.py
+@@ -107,10 +107,8 @@ class MotionTransformer(nn.Module):
+             - indexes: exist when we aim to perform IMLE
+         time: denoising time step
+         '''
+-        ### NBA assertions
+-        assert list(y.shape[2:]) == [11, 20, 2] or list(y.shape[2:]) == [11, 40], 'y shape is not correct'
+-        if y.size(-1) == 2:
+-            y = y.reshape((-1, 20, 11, 40))
++        num_agents, out_dim = self.config.agents, self.model_cfg.MODEL_OUT_DIM
++        assert list(y.shape[2:]) == [num_agents, out_dim], 'y shape is not correct'
+         device = y.device
+         B, K, A, _ = y.shape
+ 
+diff --git a/models/context_encoder/mtr_encoder.py b/models/context_encoder/mtr_encoder.py
+index 11047f3..4af9bc1 100644
+--- a/models/context_encoder/mtr_encoder.py
++++ b/models/context_encoder/mtr_encoder.py
+@@ -71,7 +71,7 @@ class MTREncoder(nn.Module):
+         )
+         return ret_polyline_encoder
+     
+-    def agent_query_embedding(self, index):
++    def agent_query_embedding(self, index, team_size):
+         '''
+         Distinguish between team one, team two and ball. High level PE
+         One team is at index 0-5
+@@ -81,7 +81,7 @@ class MTREncoder(nn.Module):
+         team_one_query = self.team_one_query_embedding(index)
+         team_two_query = self.team_two_query_embedding(index)
+         ball_query = self.ball_query_embedding(index)
+-        agent_query = torch.cat([team_one_query.repeat(5,1), team_two_query.repeat(5,1), ball_query], dim=0)
++        agent_query = torch.cat([team_one_query.repeat(team_size,1), team_two_query.repeat(team_size,1), ball_query], dim=0)
+         return agent_query # [A, D]
+ 
+ 
+@@ -97,7 +97,7 @@ class MTREncoder(nn.Module):
+         pos_encoding = self.pos_encoding(torch.arange(obj_polylines_feature.shape[1]).to(past_traj.device)) #[A, D]
+ 
+         ### enforce another positional encoding on A earlier here. Disable this before running the ablation
+-        agent_query = self.agent_query_embedding(torch.arange(1).to(past_traj.device)) #[A, D]
++        agent_query = self.agent_query_embedding(torch.arange(1).to(past_traj.device), (past_traj.shape[1] - 1) // 2) #[A, D]
+         pos_encoding = self.mlp_pe(torch.cat([agent_query, pos_encoding], dim=-1)) #[A, D]
+         # pos_encoding = self.mlp_pe(agent_query) #[A, D]
+ 
