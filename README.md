@@ -25,6 +25,20 @@ Results are appended to `runs/results.jsonl`, together with kinematic baselines.
 With 19 matches, compare models by cross-validation: `python train.py --fold K` for K = 0..4. Every match is tested once,
 and `test_by_match` in the results gives per-match errors. `--slots 1` is the slot model without roles.
 
+Cross-validation, 40 epochs, one seed, mean over the 19 test matches, metres:
+
+| Model | jADE | jFDE |
+|---|---|---|
+| Slot attention, 11 slots, no assignment loss (`--aux-weight 0`, the default) | 3.420 | 6.771 |
+| Slot attention, 1 slot (no roles) | 3.435 | 6.795 |
+| OrderNN | 3.436 | 6.799 |
+| Physics ordering | 3.450 | 6.832 |
+| Slot attention, 11 slots, assignment loss (`--aux-weight 0.1`) | 3.565 | 7.017 |
+
+The assignment loss, which forces every player into one slot, is worse in 19 of 19 matches. Without it 11 slots beat
+1 slot by 0.024 m of jFDE (17 of 19 matches), but the assignments are soft (normalised entropy 0.81-0.87), so the slots
+act as shared scene context more than as distinct roles. With one training seed the 0.024 m is not established yet.
+
 ## JointDiff Bundesliga benchmark
 
 `benchmark/` compares with published models: 10 observed and 30 predicted frames at 6.25 Hz, 23 agents, 20 futures.
@@ -43,10 +57,31 @@ git -C MoFlow apply "$PWD/benchmark/moflow_agents.patch"
 python -m benchmark.train_moflow --moflow MoFlow        # --protocol match --test-match 0 for unseen matches
 ```
 
+CausalTraj states no license either, so only the training script is here:
+
+```bash
+git clone https://github.com/causaltraj/causal-traj && git -C causal-traj checkout 925750f
+python -m benchmark.train_causaltraj --causaltraj causal-traj
+```
+
+Our multi-future model is `python -m benchmark.train_multifuture` (`--slots 11` adds latent roles).
+
+Official test set, 20 futures, metres. "Published" is the table of the JointDiff repository; ours are one seed, with
+the checkpoint chosen on validation scenes:
+
+| Model | SADE min/avg | SFDE min/avg | ADE min | FDE min |
+|---|---|---|---|---|
+| Damped velocity | 4.04 | 8.67 | | |
+| MoFlow, published | 2.51 / 4.21 | 5.08 / 9.24 | 1.47 | 2.74 |
+| MoFlow, our training, loss per agent | 2.53 / 4.58 | 5.01 / 10.00 | 1.37 | 2.28 |
+| MoFlow, our training, loss per scene | 2.31 / 3.83 | 4.58 / 8.67 | 1.49 | 2.47 |
+| JointDiff, published | 2.47 / 3.66 | 5.02 / 8.29 | 1.46 | 2.56 |
+
 The published split deals scenes at random: train and test share the same 7 DFL matches, and 89% of the test
 scenes start or end where a train scene ends or starts. Use `--protocol official` to compare with published numbers and
 `--protocol match` to measure generalisation to new matches. Models trained by `train.py` on DFL matches have seen
 these scenes, so they must not be evaluated on this test set.
+
 ## Notebooks
 
 `soccer-*.ipynb` and `notebook + models (slides)/` are the original project notebooks, kept as a record.

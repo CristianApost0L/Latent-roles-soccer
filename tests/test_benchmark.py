@@ -73,3 +73,28 @@ def test_moflow_conversion_round_trip():
     r = scene_errors(make_sampler(oracle, cfg)(scenes[:, :OBS]), scenes[:, OBS:])
     assert max(v.max().item() for v in r.values()) < 1e-3
     assert torch.equal(rotate_half_turn(scenes)[2:], -scenes)
+
+
+def test_causaltraj_conversion_round_trip():
+    pytest.importorskip("yaml")
+    from types import SimpleNamespace
+    from benchmark.train_causaltraj import FROM_CAUSAL, TO_CAUSAL, make_sampler, sequence_features
+    past = torch.randn(2, OBS, AGENTS, 2) * 10
+    assert torch.equal(past[:, :, TO_CAUSAL][:, :, FROM_CAUSAL], past)
+    x = sequence_features(past[:, :, TO_CAUSAL], 2.0)
+    assert torch.allclose(x[:, 1:, -1, 2:] * 2.0, past[:, 1:, 0] - past[:, :-1, 0], atol=1e-5)  # ball is last
+
+    # A model that repeats the last displacement must continue every agent in a straight line
+    class Repeat:
+        def __call__(self, x, return_cache):
+            cache = {"past_encoder_cache": {"z": torch.zeros(len(x) * AGENTS, 1, OBS)}}
+            return x[..., 2:].unsqueeze(2), x[:, :, 0, :1], x[..., :3].unsqueeze(2), cache
+
+        def generate(self, x, cache):
+            assert len(cache["past_encoder_cache"]["z"]) == len(x) * AGENTS
+            return x[..., 2:].unsqueeze(2), x[:, :, 0, :1], x[..., :3].unsqueeze(2)
+
+    prob = SimpleNamespace(sample_mog_block2d=lambda mu, log_pi, cov, S, eps: (mu, None))
+    out = make_sampler(Repeat(), prob, 2.0, 0.001)(past)
+    assert out.shape == (2, K, FUT, AGENTS, 2)
+    assert torch.allclose(out[:, 0], kinematic(1.0, frames=1)(past)[:, 0], atol=1e-2)

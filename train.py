@@ -34,7 +34,8 @@ def main():
     ap.add_argument("--epochs", type=int, default=CONF["EPOCHS"])
     ap.add_argument("--fold", type=int, choices=range(5), help="cross-validation fold used as test set")
     ap.add_argument("--slots", type=int, default=CONF["SLOT_NUM"])
-    ap.add_argument("--aux-weight", type=float, default=CONF["ENTROPY_WEIGHT"])
+    ap.add_argument("--aux-weight", type=float,
+                    help=f"assignment loss; default 0 for RolFor_SlotAttention, {CONF['ENTROPY_WEIGHT']} for the others")
     ap.add_argument("--max-batches", type=int, help="stop each epoch early (smoke tests)")
     args = ap.parse_args()
 
@@ -65,14 +66,18 @@ def main():
             kwargs = {"hidden_dim": CONF["HIDDEN_DIM"], "pred_len": CONF["pred_len"]}
             if name == "RolFor_SlotAttention":
                 kwargs["num_slots"] = args.slots
+            # Forcing sharp slots raised the test error in 19 of 19 matches (README, cross-validation)
+            aux_weight = args.aux_weight
+            if aux_weight is None:
+                aux_weight = 0.0 if name == "RolFor_SlotAttention" else CONF["ENTROPY_WEIGHT"]
             tag = f"{name}_s{args.slots}" if name == "RolFor_SlotAttention" else name
             print(f"\n=== {tag} seed {seed}")
             start = time.time()
             model, best = train_model(MODELS[name](**kwargs), splits, device,
                                       os.path.join(args.out, f"{tag}_seed{seed}.pth"), args.epochs,
-                                      seed=seed, aux_weight=args.aux_weight, max_batches=args.max_batches)
+                                      seed=seed, aux_weight=aux_weight, max_batches=args.max_batches)
             t = best["temperature"]
-            row = {"model": tag, "seed": seed, "epoch": best["epoch"], "temperature": t,
+            row = {"model": tag, "seed": seed, "aux_weight": aux_weight, "epoch": best["epoch"], "temperature": t,
                    "val_jADE": best["val_jADE"], "val_jFDE": best["val_jFDE"]}
             predict = lambda a, b: model(a, b, temperature=t)
             row["test_jADE"], row["test_jFDE"] = evaluate(predict, splits["test"], device)
