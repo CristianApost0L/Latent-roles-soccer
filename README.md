@@ -129,5 +129,5 @@ Our multi-future model is `python -m benchmark.train_multifuture` (`--slots 11` 
 
 - Accuracy is measured on 19 matches (6 for the multi-future test), and several results use one seed. RESULTS.md says which.
 - JointDiff was not retrained here, so its published numbers are in RESULTS.md but not in the chart.
-- `soccer-*.ipynb` and `notebook + models (slides)/` are the original project notebooks, kept as a record. Their metrics are
+- `legacy/` holds the original project notebooks, kept as a record with their known errors. Their metrics are
   **not comparable** with `train.py`, and their checkpoints do not load into the current models.
