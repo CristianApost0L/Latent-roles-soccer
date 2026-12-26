@@ -12,6 +12,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.animation import FuncAnimation, PillowWriter
 from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.patches import FancyBboxPatch
 
 INK, MUTED, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
 TEAM = ("#257de0", "#f47230")
@@ -267,6 +268,38 @@ def benchmark(r, out):
     save(fig, out, "benchmark")
 
 
+def architecture(_, out):
+    """Block diagram of the multi-future model, in rows so that it stays readable on a phone."""
+    fig, ax = plt.subplots(figsize=(9.6, 5))
+    ax.set_xlim(0, 97)
+    ax.set_ylim(0, 50)
+    ax.axis("off")
+    W, H = 20, 11
+    boxes = {"past": (1, 35, "Past positions", "22 players + ball"), "time": (26, 35, "Temporal encoder", "one path per agent"),
+             "agents": (51, 35, "Attention", "between agents"), "modes": (76, 35, "20 learned modes", "one per future"),
+             "slots": (51, 18, "Slot attention", "11 roles, optional"), "decoder": (76, 18, "Joint decoder", "attention between\nagents and futures"),
+             "motion": (76, 1, "Correction", "of damped velocity"), "out": (51, 1, "20 joint futures", "4.8 s, whole scene")}
+    for key, (x, y, title, sub) in boxes.items():
+        end, optional = key in ("past", "out"), key == "slots"
+        ax.add_patch(FancyBboxPatch((x, y), W, H, boxstyle="round,pad=0,rounding_size=1.4", lw=1.6,
+                                    fc="#257de0" if end else "white" if optional else "#e9f2fd",
+                                    ec="#f47230" if optional else "#257de0", ls=(0, (4, 2)) if optional else "-"))
+        ax.text(x + W / 2, y + H * 0.7, title, ha="center", va="center", weight="bold", fontsize=11.5, color="white" if end else INK)
+        ax.text(x + W / 2, y + H * 0.32, sub, ha="center", va="center", fontsize=9.5, color="white" if end else MUTED, linespacing=1.1)
+
+    def arrow(a, b, color=MUTED, ls="-"):
+        ax.annotate("", b, a, arrowprops=dict(arrowstyle="-|>", color=color, lw=1.6, ls=ls, shrinkA=2, shrinkB=2, mutation_scale=13))
+    for x in (21, 46, 71):
+        arrow((x, 40.5), (x + 5, 40.5))
+    arrow((86, 35), (86, 29))
+    arrow((86, 18), (86, 12))
+    arrow((76, 6.5), (71, 6.5))
+    arrow((61, 35), (61, 29), "#f47230", "--")
+    arrow((71, 23.5), (76, 23.5), "#f47230", "--")
+    ax.text(49, 23.5, "Roles: one assignment per\nscene, or one per future", ha="right", va="center", color=MUTED, fontsize=9.5)
+    save(fig, out, "architecture")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", default="figure_data.npz")
@@ -277,7 +310,8 @@ def main():
     d = dict(np.load(args.data, allow_pickle=False))
     with open(os.path.join(args.out, "results.json"), encoding="utf-8") as f:
         r = json.load(f)
-    todo = {"assignments": d, "slot_map": d, "futures": d, "role_futures": d, "hero": d, "cross_validation": r, "benchmark": r}
+    todo = {"assignments": d, "slot_map": d, "futures": d, "role_futures": d, "hero": d, "cross_validation": r, "benchmark": r,
+            "architecture": None}
     for name, arg in todo.items():
         if not args.only or name in args.only:
             globals()[name](arg, args.out)

@@ -58,17 +58,7 @@ With `--roles per_future` every future assigns the players again. Roles do move,
 
 ## How it works
 
-```mermaid
-flowchart LR
-    A["Past positions<br/>22 players + ball"] --> B["Temporal encoder<br/>one per agent"]
-    B --> C["Attention<br/>between agents"]
-    C --> D["Slot attention<br/>11 latent roles<br/>(optional)"]
-    C --> E["20 learned modes"]
-    D -. "shared or per future" .-> E
-    E --> F["Attention between agents<br/>and between futures"]
-    F --> G["Correction of damped<br/>constant velocity"]
-    G --> H["20 joint futures"]
-```
+![Block diagram of the multi-future model](assets/architecture.png)
 
 The best future of the scene receives the loss, so futures specialise while staying coherent across players.
 The one-future models (`RolFor_SlotAttention`, `RolFor_OrderNN` and two heuristic orderings) follow
