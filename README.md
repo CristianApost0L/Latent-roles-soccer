@@ -3,6 +3,8 @@
 **Joint trajectory forecasting for soccer, and an honest test of latent roles.**
 From a few seconds of tracking data, the model draws 20 possible futures for both teams and the ball together.
 
+**Cristian Apostol** and **Amin Soykat** · Advanced Machine Learning, Sapienza University of Rome
+
 ![20 joint futures predicted for 22 players and the ball](assets/futures.gif)
 
 | 2.03 m | 6 of 6 | 19 matches | 41% |
