@@ -131,3 +131,8 @@ Our multi-future model is `python -m benchmark.train_multifuture` (`--slots 11` 
 - JointDiff was not retrained here, so its published numbers are in RESULTS.md but not in the chart.
 - `legacy/` holds the original project notebooks, kept as a record with their known errors. Their metrics are
   **not comparable** with `train.py`, and their checkpoints do not load into the current models.
+
+## License
+
+The code is released under the [MIT License](LICENSE). It does not cover the tracking data, which keep the terms of their owners.
+`benchmark/moflow_agents.patch` modifies [MoFlow](https://github.com/DSL-Lab/MoFlow) (MIT License, copyright 2025 Felix Fu).
