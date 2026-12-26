@@ -36,8 +36,9 @@ Cross-validation, 40 epochs, one seed, mean over the 19 test matches, metres:
 | Slot attention, 11 slots, assignment loss (`--aux-weight 0.1`) | 3.565 | 7.017 |
 
 The assignment loss, which forces every player into one slot, is worse in 19 of 19 matches. Without it 11 slots beat
-1 slot by 0.024 m of jFDE (17 of 19 matches), but the assignments are soft (normalised entropy 0.81-0.87), so the slots
-act as shared scene context more than as distinct roles. With one training seed the 0.024 m is not established yet.
+1 slot by 0.024 m of jFDE with seed 42 and by 0.011 m with seed 43 (mean 0.018 m, 95% interval over matches 0.010-0.025,
+all 10 fold and seed pairs in favour): consistent, but only 0.3% of the error. The assignments are soft (normalised
+entropy 0.79-0.87), so the slots act as shared scene context more than as distinct roles.
 
 ## JointDiff Bundesliga benchmark
 
@@ -64,10 +65,11 @@ git clone https://github.com/causaltraj/causal-traj && git -C causal-traj checko
 python -m benchmark.train_causaltraj --causaltraj causal-traj
 ```
 
-Our multi-future model is `python -m benchmark.train_multifuture` (`--slots 11` adds latent roles).
+Our multi-future model is `python -m benchmark.train_multifuture` (`--slots 11` adds latent roles,
+`--roles per_future` lets every future assign them again).
 
-Official test set, 20 futures, metres. "Published" is the table of the JointDiff repository; ours are one seed, with
-the checkpoint chosen on validation scenes:
+Official test set, 20 futures, metres. "Published" is the table of the JointDiff repository; MoFlow trained by us is one seed,
+the multi-future model the mean of three; the checkpoint is chosen on validation scenes:
 
 | Model | SADE min/avg | SFDE min/avg | ADE min | FDE min |
 |---|---|---|---|---|
@@ -76,6 +78,12 @@ the checkpoint chosen on validation scenes:
 | MoFlow, our training, loss per agent | 2.53 / 4.58 | 5.01 / 10.00 | 1.37 | 2.28 |
 | MoFlow, our training, loss per scene | 2.31 / 3.83 | 4.58 / 8.67 | 1.49 | 2.47 |
 | JointDiff, published | 2.47 / 3.66 | 5.02 / 8.29 | 1.46 | 2.56 |
+| Multi-future, no roles | 2.03 / 3.07 | 4.22 / 7.21 | 1.45 | 2.62 |
+| Multi-future, 11 roles shared by the futures | 2.04 / 3.07 | 4.25 / 7.21 | 1.45 | 2.64 |
+| Multi-future, 11 roles chosen per future | 2.04 / 3.08 | 4.26 / 7.24 | 1.45 | 2.63 |
+
+With roles chosen per future, a player's main role differs in 41% of the pairs of futures, but fixing one role for all
+futures changes SADE min by at most 0.012 m: roles do vary, and the error does not depend on it.
 
 The published split deals scenes at random: train and test share the same 7 DFL matches, and 89% of the test
 scenes start or end where a train scene ends or starts. Use `--protocol official` to compare with published numbers and
