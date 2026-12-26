@@ -6,8 +6,8 @@ import pytest
 import torch
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from benchmark.bundes import AGENTS, FUT, K, OBS, kinematic, scene_errors
-from benchmark.train_multifuture import augment, joint_loss
+from benchmark.bundes import AGENTS, FUT, K, OBS, augment, kinematic, scene_errors
+from benchmark.train_multifuture import joint_loss
 from models.MultiFuture import MultiFuture
 
 
@@ -52,6 +52,20 @@ def test_roles_can_differ_between_futures():
     assert attn.shape == (3, K, 5, AGENTS - 1)
     assert torch.allclose(attn.sum(2), torch.ones(3, K, AGENTS - 1), atol=1e-5)
     assert not torch.allclose(attn[:, 0], attn[:, 1], atol=1e-4)
+
+
+def test_ablations():
+    x = scenes()[:, :OBS]
+    model = MultiFuture(dim=32, velocity_anchor=False).eval()
+    assert (model(x) - x[:, None, -1:]).abs().max() < 1.0  # starts from standing still
+    model = MultiFuture(dim=32, mode_attention=False).eval()
+    with torch.no_grad():
+        a = model(x)
+        model.mode_emb[1:] *= -1
+        b = model(x)
+    assert torch.allclose(a[:, 0], b[:, 0], atol=1e-4) and not torch.allclose(a[:, 1], b[:, 1], atol=1e-4)
+    y = augment(x, "rotate")
+    assert torch.equal(augment(x, "none"), x) and torch.equal(y.abs(), x.abs())
 
 
 def test_loss_is_the_benchmark_metric():

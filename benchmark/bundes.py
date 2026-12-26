@@ -55,6 +55,19 @@ def rotate_half_turn(scenes):
     return torch.cat([scenes, -scenes])
 
 
+def augment(scenes, how="full"):
+    """Random copy of a batch. full: flips of x and y and a swap of the two teams; rotate: half turns only."""
+    B, n, device = len(scenes), (scenes.shape[2] - 1) // 2, scenes.device
+    if how == "none":
+        return scenes
+    if how == "rotate":
+        return scenes * torch.where(torch.rand(B, 1, 1, 1, device=device) < 0.5, -1.0, 1.0)
+    sign = torch.where(torch.rand(B, 1, 1, 2, device=device) < 0.5, -1.0, 1.0)
+    swapped = torch.cat([scenes[:, :, :1], scenes[:, :, 1 + n:], scenes[:, :, 1:1 + n]], 2)
+    swap = torch.rand(B, 1, 1, 1, device=device) < 0.5
+    return torch.where(swap, swapped, scenes) * sign
+
+
 def scene_errors(pred, gt):
     """pred [B, K, FUT, 23, 2], gt [B, FUT, 23, 2], metres -> per-scene errors, each [B].
 

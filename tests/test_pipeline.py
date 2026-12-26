@@ -74,6 +74,10 @@ def test_assignment_loss_ranks_solutions():
     loss = RolFor_SlotAttention._assignment_loss
     assert loss(balanced) < 1e-3
     assert loss(one_slot) > 0.99 and loss(flat) > 0.99
+    # A different slot in every scene is still collapse, although the batch uses all slots
+    one_slot_per_scene = torch.eye(S).unsqueeze(2).expand(S, S, N)
+    assert loss(one_slot_per_scene) > 0.99
+    assert loss(balanced.expand(S, -1, -1)) < 1e-3
 
 
 def test_metric_is_isotropic():

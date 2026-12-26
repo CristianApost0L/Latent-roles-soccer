@@ -22,7 +22,7 @@ import torch
 import yaml
 from easydict import EasyDict
 
-from benchmark.bundes import AGENTS, FUT, K, OBS, evaluate, load_scenes, rotate_half_turn
+from benchmark.bundes import AGENTS, FUT, K, OBS, augment, evaluate, load_scenes, rotate_half_turn
 
 # MoFlow expects team 1, team 2, ball; the benchmark stores the ball first
 TO_MOFLOW = list(range(1, AGENTS)) + [0]
@@ -89,6 +89,8 @@ def main():
     ap.add_argument("--test-match", type=int)
     ap.add_argument("--loss-mode", default="agent", choices=["agent", "scene", "both"],
                     help="which future receives the loss: the best per agent (NBA recipe) or per scene")
+    ap.add_argument("--augment", default="rotate", choices=["rotate", "full"],
+                    help="rotate: the benchmark's half turn; full: the flips and team swaps of our model")
     ap.add_argument("--epochs", type=int, default=150)
     ap.add_argument("--batch-size", type=int, default=192)
     ap.add_argument("--lr", type=float, default=1e-3)
@@ -135,7 +137,13 @@ def main():
         denoiser.train()
         total = 0.0
         for idx in torch.randperm(len(train), device=args.device).split(args.batch_size):
-            data = {"past_traj_original_scale": past[idx], "fut_traj": fut[idx], "batch_size": len(idx)}
+            p, y = past[idx], fut[idx]
+            if args.augment == "full":
+                scenes = augment(train[idx])
+                p = past_features(scenes[:, :OBS])
+                y = future_displacement(scenes)
+                y = (y - cfg.fut_traj_min) / (cfg.fut_traj_max - cfg.fut_traj_min) * 2 - 1
+            data = {"past_traj_original_scale": p, "fut_traj": y, "batch_size": len(idx)}
             loss = denoiser(data, {"cur_epoch": epoch - 1})[0]
             opt.zero_grad(set_to_none=True)
             loss.backward()

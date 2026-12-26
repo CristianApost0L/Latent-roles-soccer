@@ -33,12 +33,15 @@ Cross-validation, 40 epochs, one seed, mean over the 19 test matches, metres:
 | Slot attention, 1 slot (no roles) | 3.435 | 6.795 |
 | OrderNN | 3.436 | 6.799 |
 | Physics ordering | 3.450 | 6.832 |
-| Slot attention, 11 slots, assignment loss (`--aux-weight 0.1`) | 3.565 | 7.017 |
+| Slot attention, 11 slots, first version of the assignment loss (`--aux-weight 0.1`) | 3.565 | 7.017 |
 
-The assignment loss, which forces every player into one slot, is worse in 19 of 19 matches. Without it 11 slots beat
+The last row is not a test of sharp roles. That loss measured slot usage over the batch, so it was also satisfied by
+putting all players of a scene in the same slot: the trained models use 1.0-2.2 slots per scene in the four folds where
+the loss acted. The loss now measures usage inside each scene and has not been cross-validated yet. Without it 11 slots beat
 1 slot by 0.024 m of jFDE with seed 42 and by 0.011 m with seed 43 (mean 0.018 m, 95% interval over matches 0.010-0.025,
 all 10 fold and seed pairs in favour): consistent, but only 0.3% of the error. The assignments are soft (normalised
-entropy 0.79-0.87), so the slots act as shared scene context more than as distinct roles.
+entropy 0.79-0.87). In this model the slots are the only path between players, and `--slots 1` is a pooling of the whole
+scene: without that context jFDE rises by about 1.7-1.9 m, while giving all players the same context costs 0.01-0.03 m.
 
 ## JointDiff Bundesliga benchmark
 

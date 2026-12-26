@@ -130,23 +130,23 @@ def slot_diagnostics(model, split, device, temperature, max_scenes=512):
     """Numbers that reveal slot collapse.
 
     entropy: H(slot | player) / log S, 1 = every player spread over all slots
-    slots_used: exp of the entropy of mean slot usage, 1 = one slot takes everybody
+    slots_used: exp of the entropy of slot usage inside a scene, 1 = one slot takes everybody
     motion_spread: std of predicted final displacement across players / ground truth,
                    near 0 = all players receive the same motion
     """
     sub = {k: split[k][:max_scenes] for k in ("players", "ball", "target_players")}
     H = pred_std = true_std = 0.0
-    usage, n = 0.0, len(sub["players"])
+    used, n = 0.0, len(sub["players"])
     for x, ball, y in batches(sub, 256, device):
         pred, attn = model(x, ball, temperature=temperature, return_attention=True)
         H += -(attn * (attn + 1e-9).log()).sum(1).mean(1).sum().item()
-        usage = usage + attn.mean(2).sum(0)
+        usage = attn.mean(2)  # [B, S]
+        used += (-(usage * (usage + 1e-9).log()).sum(1)).exp().sum().item()
         pred_std += (pred[:, -1] - x[:, -1]).std(1).norm(dim=-1).sum().item()
         true_std += (y[:, -1] - x[:, -1]).std(1).norm(dim=-1).sum().item()
-    usage = usage / n
     return {
-        "entropy": H / n / math.log(max(2, len(usage))),
-        "slots_used": torch.exp(-(usage * (usage + 1e-9).log()).sum()).item(),
+        "entropy": H / n / math.log(max(2, usage.shape[1])),
+        "slots_used": used / n,
         "motion_spread": pred_std / true_std,
     }
 

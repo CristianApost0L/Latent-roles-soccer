@@ -24,16 +24,20 @@ class MultiFuture(nn.Module):
     roles="per_future": every future assigns the players to the roles again, so a player can
     keep its role in one future and take another role in the next.
 
+    Ablations: mode_attention=False decodes every future alone; velocity_anchor=False corrects
+    the last position instead of the damped velocity.
+
     Input past [B, T, N, 2] in metres, agent 0 = ball, then two teams of equal size.
     Output [B, K, future, N, 2] in metres.
     """
     def __init__(self, future=30, modes=20, dim=128, encoder_layers=2, decoder_layers=2, num_slots=1,
-                 roles="shared", dropout=0.1, hz=6.25, decay=0.95, half_length=52.5):
+                 roles="shared", mode_attention=True, velocity_anchor=True, dropout=0.1, hz=6.25, decay=0.95, half_length=52.5):
         super().__init__()
         if roles not in ("shared", "per_future"):
             raise ValueError(f"unknown roles {roles}")
         self.future, self.modes, self.hz, self.half_length = future, modes, hz, half_length
-        self.register_buffer("anchor", torch.cumsum(decay ** torch.arange(future, dtype=torch.float32), 0))
+        anchor = torch.cumsum(decay ** torch.arange(future, dtype=torch.float32), 0)
+        self.register_buffer("anchor", anchor if velocity_anchor else torch.zeros(future))
         self.input_fc = nn.Linear(9, dim)
         self.type_emb = nn.Embedding(3, dim)
         self.temporal_encoder = TemporalConvNet(input_dim=dim, hidden_dim=dim, num_layers=3, kernel_size=3,
@@ -50,7 +54,7 @@ class MultiFuture(nn.Module):
         self.role_attention = None  # last assignment, [B, S, N] or [B, K, S, N], for diagnostics
         self.mode_emb = nn.Parameter(torch.randn(modes, dim))
         self.over_agents = nn.ModuleList(attention_layer(dim, dropout) for _ in range(decoder_layers))
-        self.over_modes = nn.ModuleList(attention_layer(dim, dropout) for _ in range(decoder_layers))
+        self.over_modes = nn.ModuleList(attention_layer(dim, dropout) for _ in range(decoder_layers)) if mode_attention else None
         self.head = nn.Sequential(nn.LayerNorm(dim), nn.Linear(dim, dim), nn.GELU(), nn.Linear(dim, future * 2))
         nn.init.normal_(self.head[-1].weight, std=1e-3)  # start from the anchor
         nn.init.zeros_(self.head[-1].bias)
@@ -83,9 +87,10 @@ class MultiFuture(nn.Module):
                 context = torch.einsum("bksn,bsd->bknd", attn, slots)
             self.role_attention = attn.detach()
             q = torch.cat([q[:, :, :1], q[:, :, 1:] + self.role_fc(context)], 2)
-        for agents, modes in zip(self.over_agents, self.over_modes):
+        for i, agents in enumerate(self.over_agents):
             q = agents(q.reshape(B * K, N, -1)).view(B, K, N, -1)
-            q = modes(q.transpose(1, 2).reshape(B * N, K, -1)).view(B, N, K, -1).transpose(1, 2)
+            if self.over_modes is not None:
+                q = self.over_modes[i](q.transpose(1, 2).reshape(B * N, K, -1)).view(B, N, K, -1).transpose(1, 2)
         step = self.head(q).view(B, K, N, self.future, 2)
         correction = torch.cumsum(step, 3).transpose(2, 3)
 

@@ -66,7 +66,7 @@ def main():
             kwargs = {"hidden_dim": CONF["HIDDEN_DIM"], "pred_len": CONF["pred_len"]}
             if name == "RolFor_SlotAttention":
                 kwargs["num_slots"] = args.slots
-            # Forcing sharp slots raised the test error in 19 of 19 matches (README, cross-validation)
+            # Off for the slot model until the per-scene loss has been cross-validated (README)
             aux_weight = args.aux_weight
             if aux_weight is None:
                 aux_weight = 0.0 if name == "RolFor_SlotAttention" else CONF["ENTROPY_WEIGHT"]

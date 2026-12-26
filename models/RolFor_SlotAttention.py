@@ -206,17 +206,19 @@ class RolFor_SlotAttention(nn.Module):
 
     @staticmethod
     def _assignment_loss(attn):
-        """Zero when each player picks one slot and all slots are used equally.
+        """Zero when each player picks one slot and every scene uses all slots equally.
 
         H(slot | player) rewards sharp assignments; log(S) - H(slot) penalises
-        putting every player in the same slot. Both are scaled to [0, 1].
+        putting every player of a scene in the same slot. Both are scaled to [0, 1].
+        Usage is measured inside each scene: averaged over the batch it is also balanced
+        when every scene puts its 22 players in one slot and only the slot changes.
         """
         if attn.shape[1] == 1:  # no-role ablation: nothing to assign
             return attn.sum() * 0.0
         log_s = math.log(attn.shape[1])
         conditional = -(attn * (attn + 1e-9).log()).sum(dim=1).mean()
-        usage = attn.mean(dim=(0, 2))
-        marginal = -(usage * (usage + 1e-9).log()).sum()
+        usage = attn.mean(dim=2)  # [B, S]
+        marginal = -(usage * (usage + 1e-9).log()).sum(dim=1).mean()
         return (conditional + log_s - marginal) / log_s
 
     def get_aux_loss(self):

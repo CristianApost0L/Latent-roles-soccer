@@ -17,17 +17,8 @@ import time
 
 import torch
 
-from benchmark.bundes import OBS, K, evaluate, load_scenes
+from benchmark.bundes import OBS, K, augment, evaluate, load_scenes
 from models.MultiFuture import MultiFuture
-
-
-def augment(scenes):
-    """Per scene: random flips of x and y, and a random swap of the two teams."""
-    B, n = len(scenes), (scenes.shape[2] - 1) // 2
-    sign = torch.where(torch.rand(B, 1, 1, 2, device=scenes.device) < 0.5, -1.0, 1.0)
-    swapped = torch.cat([scenes[:, :, :1], scenes[:, :, 1 + n:], scenes[:, :, 1:1 + n]], 2)
-    swap = torch.rand(B, 1, 1, 1, device=scenes.device) < 0.5
-    return torch.where(swap, swapped, scenes) * sign
 
 
 def joint_loss(pred, gt, avg_weight):
@@ -45,6 +36,9 @@ def main():
     ap.add_argument("--slots", type=int, default=1, help="latent roles; 1 = none")
     ap.add_argument("--roles", default="shared", choices=["shared", "per_future"],
                     help="one role assignment per scene, or a new one in every future")
+    ap.add_argument("--augment", default="full", choices=["full", "rotate", "none"])
+    ap.add_argument("--no-mode-attention", action="store_true", help="ablation: decode every future alone")
+    ap.add_argument("--no-velocity-anchor", action="store_true", help="ablation: start from the last position")
     ap.add_argument("--dim", type=int, default=128)
     ap.add_argument("--dropout", type=float, default=0.1)
     ap.add_argument("--avg-weight", type=float, default=0.1)
@@ -63,7 +57,8 @@ def main():
         splits = {k: v[:args.max_scenes] for k, v in splits.items()}
     torch.manual_seed(args.seed)
     train = splits["train"].to(args.device)
-    model = MultiFuture(modes=K, dim=args.dim, num_slots=args.slots, roles=args.roles, dropout=args.dropout).to(args.device)
+    model = MultiFuture(modes=K, dim=args.dim, num_slots=args.slots, roles=args.roles, dropout=args.dropout,
+                        mode_attention=not args.no_mode_attention, velocity_anchor=not args.no_velocity_anchor).to(args.device)
     averaged = copy.deepcopy(model).eval().requires_grad_(False)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     steps = math.ceil(len(train) / args.batch_size)
@@ -79,7 +74,7 @@ def main():
         model.train()
         total = 0.0
         for idx in torch.randperm(len(train), device=args.device).split(args.batch_size):
-            scenes = augment(train[idx])
+            scenes = augment(train[idx], args.augment)
             loss = joint_loss(model(scenes[:, :OBS]), scenes[:, OBS:], args.avg_weight)
             opt.zero_grad(set_to_none=True)
             loss.backward()
