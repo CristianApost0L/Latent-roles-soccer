@@ -10,10 +10,13 @@ runs/
 
 # Third-party papers (copyright) and personal documents
 papers/
-AMl_project_report.pdf
+AMl_project_report*.pdf
+report/
 
 # Generated media
 animations/
+assets/pdf/
+figure_data.npz
 
 # Python
 __pycache__/
